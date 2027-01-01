@@ -47,7 +47,11 @@ Cloudflare Worker'daki cron tetikleyicisi başlatır (`wrangler.toml`,
 için bu satır düzenlenip Worker yeniden yayımlanır (`npx wrangler deploy`).
 
 Workflow'daki `schedule` yalnızca yedektir: Worker görevi başlatamazsa bildirim
-yine gönderilir; o gün zaten gönderildiyse yedek çalışma tekrar göndermez.
+yine gönderilir; o gün zaten gönderildiyse veya yedek çalışma ertesi güne
+sarktıysa bildirim gönderilmez.
+
+E-posta ve Telegram birbirinden bağımsızdır: e-posta gönderilemezse menü
+Telegram'a yine gelir ve ayrıca bir uyarı mesajı düşer.
 
 ## Telegram
 
