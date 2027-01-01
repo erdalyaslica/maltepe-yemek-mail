@@ -35,10 +35,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          bugun="$(TZ=Europe/Istanbul date +%F)"
+          export TZ=Europe/Istanbul
+          # 10:17'lik yedek bazen gece yarısından sonra başlıyor; o saatte bildirim gönderme.
+          if (( 10#$(date +%H) < 10 || $(date +%u) > 5 )); then
+            echo "Yedek çalışma ertesi güne sarkmış; bildirim gönderilmeyecek."
+            echo "gonderildi=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          bugun="$(date +%F)"
           adet="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/gunluk-menu.yml/runs" \
             -f status=success -f per_page=50 -f created=">=${bugun}T00:00:00+03:00" \
-            --jq '[.workflow_runs[] | select(.display_title == "Günlük yemek menüsü")] | length' || echo 0)"
+            --jq '[.workflow_runs[] | select(.event == "workflow_dispatch" and .display_title == "Günlük yemek menüsü")] | length' || echo 0)"
           if [[ "$adet" -gt 0 ]]; then
             echo "Bugünün bildirimi zaten gönderilmiş; tekrar gönderilmeyecek."
             echo "gonderildi=true" >> "$GITHUB_OUTPUT"

@@ -1,6 +1,7 @@
 from panel_result import panel_only, write_result, person_summary
 import os
 import smtplib
+import time
 from datetime import date, datetime, timedelta
 from email.message import EmailMessage
 from html import escape
@@ -254,6 +255,26 @@ def mail_icerigi_olustur(menu: list[dict], simdi: datetime) -> tuple[str, str]:
     return konu_eki, icerik
 
 
+def gmail_baglan(gonderen: str, parola: str, bekleme: tuple[int, ...] = (10, 30)) -> smtplib.SMTP_SSL:
+    """Gmail'e giriş yapar; geçici bağlantı kopmalarında yeniden dener.
+
+    Yalnızca giriş aşaması yinelenir; böylece aynı e-posta iki kez gönderilmez.
+    """
+    for deneme in range(len(bekleme) + 1):
+        smtp = None
+        try:
+            smtp = smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30)
+            smtp.login(gonderen, parola)
+            return smtp
+        except (smtplib.SMTPException, OSError) as exc:
+            if smtp is not None:
+                smtp.close()
+            if isinstance(exc, smtplib.SMTPAuthenticationError) or deneme == len(bekleme):
+                raise
+            print(f"Gmail bağlantısı kurulamadı ({type(exc).__name__}); {bekleme[deneme]} sn sonra yeniden denenecek.")
+            time.sleep(bekleme[deneme])
+
+
 def mail_gonder(menu: list[dict], excel: str) -> None:
     gonderen = os.environ["GMAIL_ADDRESS"]
     alici = os.environ["MAIL_TO"]
@@ -273,9 +294,31 @@ def mail_gonder(menu: list[dict], excel: str) -> None:
             subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             filename="maltepe_yemek_listesi.xlsx",
         )
-    with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
-        smtp.login(gonderen, os.environ["GMAIL_APP_PASSWORD"])
+    with gmail_baglan(gonderen, os.environ["GMAIL_APP_PASSWORD"]) as smtp:
         smtp.send_message(mesaj)
+
+
+def bildirimleri_gonder(menu: list[dict], excel: str, simdi: datetime) -> None:
+    """İki kanalı birbirinden bağımsız gönderir; biri bozulursa diğeri yine gider."""
+    hatalar = []
+    try:
+        telegram_gunluk_gonder(menu, simdi)
+    except Exception as exc:
+        hatalar.append(("Telegram", exc))
+    try:
+        mail_gonder(menu, excel)
+    except Exception as exc:
+        hatalar.append(("E-posta", exc))
+        try:
+            chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+            if chat_id:
+                telegram_mesaj_gonder(chat_id, "⚠️ Bugünün yemek e-postası gönderilemedi. GitHub Actions kaydını kontrol edin.")
+        except Exception:
+            print("E-posta hatası Telegram'dan bildirilemedi.")
+    if hatalar:
+        for kanal, exc in hatalar:
+            print(f"{kanal} gönderilemedi: {type(exc).__name__}: {exc}")
+        raise RuntimeError("Gönderilemeyen kanal: " + ", ".join(k for k, _ in hatalar)) from hatalar[0][1]
 
 
 def telegram_gunluk_gonder(menu: list[dict], simdi: datetime) -> None:
@@ -325,8 +368,7 @@ if __name__ == "__main__":
 
     write_result("yemek", status="success", summary="Kayıtlı yemek listesi.", sourceMonth=mail_dosyasi.stem, stale=not aya_ait_gecerli_mi(menu, simdi), menu=[{"date": tarihi_coz(k).isoformat() if tarihi_coz(k) else "", "day": k.get("gun", ""), "dishes": k.get("yemekler", []), "calories": k.get("kalori", "")} for k in menu])
     if not panel_only():
-        mail_gonder(menu, str(mail_dosyasi))
-        telegram_gunluk_gonder(menu, simdi)
+        bildirimleri_gonder(menu, str(mail_dosyasi), simdi)
         print("Yemek listesi e-postası ve Telegram bildirimi gönderildi.")
     else:
         print("Bildirim gönderilmedi (panel kontrolü veya bugün zaten gönderilmiş).")
